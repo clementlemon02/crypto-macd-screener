@@ -75,6 +75,21 @@ from pyhive import hive; c=hive.Connection(host='localhost',port=10000,database=
 dbt-lake:  ## Build GOLD in the Iceberg lakehouse with dbt (needs `make thrift`)
 	. .venv/bin/activate && cd dbt && DBT_PROFILES_DIR=. dbt build --target spark
 
+NESSIE_CONF = --packages org.apache.iceberg:iceberg-nessie:1.5.0,org.projectnessie.nessie-integrations:nessie-spark-extensions-3.5_2.12:0.77.1 \
+	--conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions,org.projectnessie.spark.extensions.NessieSparkSessionExtensions \
+	--conf spark.sql.catalog.lake.client-api-version=2
+
+wap:  ## Write-Audit-Publish a SILVER rebuild on a Nessie branch (FAIL=1 to prove main is safe)
+	docker compose exec spark bash -lc 'touch /tmp/empty.conf'
+	docker compose exec -e PYTHONPATH=/app/src:/app/lake spark spark-submit \
+		--properties-file /tmp/empty.conf --conf spark.jars.ivy=/tmp/.ivy2 \
+		--conf spark.executorEnv.PYTHONPATH=/app/src \
+		--driver-memory 1400m --master "local[2]" --conf spark.sql.shuffle.partitions=4 \
+		$(ICEBERG_CONF) $(NESSIE_CONF) \
+		/app/lake/wap.py $(if $(FAIL),--fail-audit,)
+		# NESSIE_CONF must come last: it re-declares spark.sql.extensions to include
+		# the Nessie extension, and a later --conf wins.
+
 maintain:  ## Iceberg maintenance: expire snapshots + remove orphan files
 	docker compose exec spark bash -lc 'touch /tmp/empty.conf'
 	docker compose exec spark spark-submit --properties-file /tmp/empty.conf \

@@ -68,6 +68,7 @@ make stream          # launch the Spark streaming MACD job
 | `lake/spark_backtest.py` | distributed signal backtest → forward returns + win-rate |
 | `lake/query_lakehouse.py` | DuckDB reader over Iceberg (locations resolved via Nessie) |
 | `lake/maintenance.py` | Iceberg snapshot expiry / orphan cleanup (Nessie-aware) |
+| `lake/wap.py` | Write-Audit-Publish on a Nessie branch (audit gate before merge) |
 | `dbt/models/{silver,gold}/` | SILVER clean/dedup, GOLD signals (`LAG`) + screener mart |
 | `serving/{publish_to_timescale,streamlit_app}.py` | Publish marts; dashboard |
 | `orchestration/definitions.py` | Dagster assets, EOD schedule, stream-freshness sensor |
@@ -107,6 +108,12 @@ Two properties are verified, not just claimed:
 fast single-node analytics; Spark is the writer). Table locations are resolved from Nessie,
 whose catalog is RocksDB-backed so it survives restarts.
 
+**Write-Audit-Publish** (`make wap`): rebuilds SILVER on an isolated Nessie **branch**,
+audits it there (row count, null keys, grain uniqueness), and only then `MERGE BRANCH ... INTO
+main`. If the audit fails the branch is dropped and `main` never saw the bad data — verified
+both ways (`make wap FAIL=1` leaves `main` unchanged). This is the payoff for choosing Nessie
+over a plain catalog.
+
 **Maintenance** (`make maintain`): expires snapshots and removes orphan files. Under Nessie,
 Iceberg-native GC is *disabled by design* — a snapshot unreferenced on `main` may still be live
 on another branch — so the job detects that and points at the ref-aware `nessie-gc` tool rather
@@ -124,7 +131,6 @@ to a coin flip. The per-signal outcome rows double as **labels** for the ML exte
 
 ## Roadmap
 
-Nessie
-write-audit-publish branching; wire `nessie-gc` into the maintenance job; and an ML
+Wire `nessie-gc` into the maintenance job; and an ML
 feature-store extension (point-in-time-correct training sets from Iceberg time-travel — the
 architecture and the backtest labels are already in place).

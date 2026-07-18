@@ -270,7 +270,18 @@ def main() -> None:
         def _write_batch(batch_df, _epoch_id):
             batch_df.persist()  # read twice: Iceberg SILVER + the Timescale hot upsert
             try:
-                batch_df.writeTo(ICEBERG_SILVER).append()
+                # MERGE, not append: a replayed candle (or one the batch medallion
+                # already wrote) must not create a duplicate grain. Blind append
+                # here previously produced 42 duplicate rows in SILVER.
+                batch_df.createOrReplaceTempView("stream_updates")
+                spark.sql(f"""
+                    MERGE INTO {ICEBERG_SILVER} t
+                    USING stream_updates s
+                    ON t.symbol = s.symbol AND t.interval = s.interval
+                       AND t.open_time = s.open_time
+                    WHEN MATCHED THEN UPDATE SET *
+                    WHEN NOT MATCHED THEN INSERT *
+                """)
                 n = upsert_timescale(spark, batch_df)
                 if n:
                     print(f"[stream] upserted {n} rows to Timescale hot table")
