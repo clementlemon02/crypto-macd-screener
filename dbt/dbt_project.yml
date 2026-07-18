@@ -1,0 +1,25 @@
+name: "macd_screener"
+version: "0.1.0"
+config-version: 2
+
+profile: "macd_screener"
+
+model-paths: ["models"]
+test-paths: ["tests"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+# SILVER indicators are written by the engines (Spark/Polars); dbt owns signal
+# detection (GOLD) and the serving marts. See models/sources.yml.
+models:
+  macd_screener:
+    silver:
+      +materialized: view
+    gold:
+      +materialized: table
+
+vars:
+  # MACD params surfaced to SQL if needed; kept in sync with config/universe.yml.
+  macd_fast: 12
+  macd_slow: 26
+  macd_signal: 9

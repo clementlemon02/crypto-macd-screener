@@ -1,0 +1,29 @@
+# dbt connection profiles.
+#
+# * `duckdb` (default) — runnable anywhere, reads the Parquet the Polars/Spark
+#   jobs write. Used in CI and local dev so `dbt build` needs no cluster.
+# * `spark`  — the full lakehouse target: dbt-spark writing Iceberg via a Thrift
+#   server, used inside docker-compose.
+#
+# Select with `dbt build --target spark`. Default target is duckdb.
+
+macd_screener:
+  target: duckdb
+  outputs:
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', 'data/warehouse.duckdb') }}"
+      extensions:
+        - httpfs
+        - parquet
+      threads: 4
+
+    spark:
+      type: spark
+      method: thrift
+      host: "{{ env_var('SPARK_THRIFT_HOST', 'spark-thrift') }}"
+      port: 10000
+      schema: gold
+      threads: 4
+      connect_retries: 5
+      connect_timeout: 60

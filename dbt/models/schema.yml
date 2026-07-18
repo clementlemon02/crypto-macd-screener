@@ -1,0 +1,37 @@
+version: 2
+
+models:
+  - name: silver_candles_macd
+    description: "Cleaned, de-duplicated candles with engine-computed MACD."
+    columns:
+      - name: symbol
+        tests: [not_null]
+      - name: open_time
+        tests: [not_null]
+    # Uniqueness of (symbol, interval, open_time) is checked by the singular test
+    # tests/assert_silver_grain_unique.sql.
+
+  - name: gold_signals
+    description: "One row per detected MACD signal event."
+    columns:
+      - name: signal_id
+        description: "Deterministic surrogate key -> idempotent on replay."
+        tests: [not_null, unique]
+      - name: signal_type
+        tests:
+          - not_null
+          - accepted_values:
+              values:
+                ["bullish_crossover", "bearish_crossover", "zero_cross_up", "zero_cross_down"]
+      - name: open_time
+        tests: [not_null]
+
+  - name: gold_screener_latest
+    description: "Latest MACD state + last signal per (symbol, interval) — the serving mart."
+    columns:
+      - name: symbol
+        tests: [not_null]
+      - name: momentum
+        tests:
+          - accepted_values:
+              values: ["up", "down"]

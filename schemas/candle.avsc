@@ -1,0 +1,25 @@
+{
+  "type": "record",
+  "name": "Candle",
+  "namespace": "macd_screener",
+  "doc": "One OHLCV candle. Registered with Redpanda Schema Registry (subject candles-value) so producers/consumers evolve compatibly. Matches macd_screener.kraken.Candle.",
+  "fields": [
+    { "name": "symbol",    "type": "string", "doc": "Canonical pair, e.g. BTC/USD" },
+    { "name": "interval",  "type": "int",    "doc": "Candle interval in minutes" },
+    { "name": "open_time", "type": "long",   "doc": "Candle start, unix seconds" },
+    { "name": "open",      "type": "double" },
+    { "name": "high",      "type": "double" },
+    { "name": "low",       "type": "double" },
+    { "name": "close",     "type": "double" },
+    { "name": "vwap",      "type": "double" },
+    { "name": "volume",    "type": "double" },
+    { "name": "count",     "type": "long" },
+    { "name": "source",    "type": "string", "default": "kraken-ws" },
+    {
+      "name": "closed",
+      "type": "boolean",
+      "default": true,
+      "doc": "True once the candle interval has ended; the stream only trusts closed candles for signals."
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "title": "MACD Pipeline Health",
+  "schemaVersion": 39,
+  "editable": true,
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Kafka consumer lag (candles)",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "sum(redpanda_kafka_consumer_group_lag_sum{group=\"macd-stream\"})" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Candles ingested / sec",
+      "gridPos": { "h": 6, "w": 16, "x": 8, "y": 0 },
+      "targets": [
+        { "expr": "rate(redpanda_kafka_request_bytes_total{topic=\"candles\"}[1m])" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Spark streaming batch duration (ms)",
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 6 },
+      "targets": [
+        { "expr": "spark_streaming_query_lastProgress_batchDuration" }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "SILVER freshness (s since last candle)",
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 6 },
+      "targets": [{ "expr": "macd_silver_freshness_seconds" }]
+    },
+    {
+      "type": "stat",
+      "title": "DLQ messages (bad candles)",
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 6 },
+      "targets": [
+        { "expr": "sum(redpanda_kafka_request_count{topic=\"candles.dlq\"})" }
+      ]
+    }
+  ]
+}

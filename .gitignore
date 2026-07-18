@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Data & build artifacts
+data/
+*.duckdb
+*.parquet
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+dbt/.user.yml
+target/
+
+# Secrets / local env
+.env
+
+# Dagster local instance
+.dagster_home/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

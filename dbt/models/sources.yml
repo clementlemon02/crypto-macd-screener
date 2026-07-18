@@ -1,0 +1,24 @@
+version: 2
+
+# SILVER candles-with-indicators are produced by the engines:
+#   * Polars EOD job  -> data/silver/candles_macd.parquet
+#   * Spark streaming -> Iceberg silver.candles_macd
+# dbt consumes that as a source and builds GOLD (signals) + serving marts on top.
+#
+# On the duckdb target the source resolves to the Parquet via external_location;
+# on the spark target it resolves to the Iceberg table silver.candles_macd.
+sources:
+  - name: silver
+    description: "Engine-computed candles with MACD/signal/histogram per candle."
+    tables:
+      - name: candles_macd
+        description: "One row per (symbol, interval, open_time) with indicators."
+        meta:
+          external_location: "read_parquet('{{ env_var('SILVER_PARQUET', 'data/silver/candles_macd.parquet') }}')"
+        columns:
+          - name: symbol
+            tests: [not_null]
+          - name: interval
+            tests: [not_null]
+          - name: open_time
+            tests: [not_null]

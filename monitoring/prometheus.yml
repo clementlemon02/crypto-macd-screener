@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # Redpanda exposes Prometheus metrics (consumer lag, throughput) at /public_metrics.
+  - job_name: redpanda
+    metrics_path: /public_metrics
+    static_configs:
+      - targets: ["redpanda:9644"]
+
+  # Spark driver metrics (streaming batch duration, records/sec) via the
+  # PrometheusServlet sink on the driver UI. Only up while a Spark job runs.
+  - job_name: spark
+    metrics_path: /metrics/prometheus
+    static_configs:
+      - targets: ["spark:4040"]

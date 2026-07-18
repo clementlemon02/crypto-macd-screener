@@ -1,0 +1,26 @@
+# Trading universe + timeframes for the screener.
+#
+# Kraken uses two symbol spellings: the WebSocket v2 API uses "BTC/USD" while the
+# REST OHLC endpoint expects the "altname" (e.g. "XBTUSD" — note BTC -> XBT).
+# We store both so the ingestion code never has to guess.
+
+timeframes:
+  # name -> Kraken OHLC interval in minutes
+  intraday:
+    - { name: "1m", minutes: 1 }
+    - { name: "5m", minutes: 5 }
+    - { name: "1h", minutes: 60 }
+  eod:
+    - { name: "1d", minutes: 1440 }
+
+pairs:
+  - { symbol: "BTC/USD", rest_pair: "XBTUSD" }
+  - { symbol: "ETH/USD", rest_pair: "ETHUSD" }
+  - { symbol: "SOL/USD", rest_pair: "SOLUSD" }
+  - { symbol: "XRP/USD", rest_pair: "XRPUSD" }
+  - { symbol: "ADA/USD", rest_pair: "ADAUSD" }
+
+macd:
+  fast: 12
+  slow: 26
+  signal: 9

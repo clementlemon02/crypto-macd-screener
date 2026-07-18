@@ -1,0 +1,116 @@
+# One-command local stack for the crypto MACD screener.
+#   make up      -> start everything
+#   make backfill / make eod / make dbt / make stream
+#
+# Deliberately docker-compose (not k8s): right weight for a single-node showcase.
+name: crypto-macd-screener
+
+services:
+  # ---- Streaming bus (Kafka API) + built-in Schema Registry ----------------
+  redpanda:
+    image: redpandadata/redpanda:v24.1.7
+    command:
+      - redpanda start
+      - --smp 1
+      - --overprovisioned
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --schema-registry-addr 0.0.0.0:8081
+    ports: ["19092:19092", "8081:8081"]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ---- Lakehouse object store ---------------------------------------------
+  minio:
+    image: minio/minio:RELEASE.2024-06-13T22-53-53Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USER:-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-minio12345}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: ["minio_data:/data"]
+
+  # ---- Iceberg REST catalog (git-style branching) --------------------------
+  nessie:
+    image: ghcr.io/projectnessie/nessie:0.90.4
+    environment:
+      QUARKUS_HTTP_PORT: 19120
+    ports: ["19120:19120"]
+
+  # ---- Spark (Iceberg-enabled) — streaming + batch/backtest ----------------
+  spark:
+    image: tabulario/spark-iceberg:3.5.1_1.5.0
+    depends_on: [redpanda, minio, nessie]
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_USER:-minio}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_PASSWORD:-minio12345}
+      AWS_REGION: us-east-1
+      KAFKA_BROKER: redpanda:9092
+      SCHEMA_REGISTRY_URL: http://redpanda:8081
+    volumes:
+      - ./:/app
+    working_dir: /app
+    ports: ["4040:4040", "10000:10000"]  # Spark UI + Thrift (dbt-spark)
+    # Override the image entrypoint (which auto-starts notebooks) so the container
+    # just idles; we drive it with `docker compose exec spark spark-submit ...`.
+    entrypoint: ["sleep"]
+    command: ["infinity"]
+
+  # ---- Serving store -------------------------------------------------------
+  timescale:
+    image: timescale/timescaledb:2.15.1-pg16
+    environment:
+      POSTGRES_USER: ${PG_USER:-macd}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-macd}
+      POSTGRES_DB: ${PG_DB:-macd}
+    # Host port 5433 to avoid clashing with a local Postgres on 5432.
+    ports: ["5433:5432"]
+    volumes:
+      - timescale_data:/var/lib/postgresql/data
+      - ./warehouse/ddl/timescale.sql:/docker-entrypoint-initdb.d/00_init.sql:ro
+
+  # ---- Ingestion service (Kraken WS -> Redpanda) ---------------------------
+  ingestion:
+    build: { context: ., dockerfile: infra/Dockerfile.python }
+    depends_on:
+      redpanda: { condition: service_healthy }
+    environment:
+      KAFKA_BROKER: redpanda:9092
+      SCHEMA_REGISTRY_URL: http://redpanda:8081
+    command: ["python", "-m", "ingestion.ws_producer"]
+
+  # ---- Dashboard -----------------------------------------------------------
+  streamlit:
+    build: { context: ., dockerfile: infra/Dockerfile.python }
+    depends_on: [timescale]
+    environment:
+      TIMESCALE_DSN: "host=timescale port=5432 dbname=${PG_DB:-macd} user=${PG_USER:-macd} password=${PG_PASSWORD:-macd}"
+      SILVER_PARQUET: /app/data/silver/candles_macd.parquet
+    # Mount data so the price/MACD charts read live parquet; the screener table
+    # reads Timescale. (Data is excluded from the image via .dockerignore.)
+    volumes:
+      - ./data:/app/data:ro
+    command: ["streamlit", "run", "serving/streamlit_app.py", "--server.address=0.0.0.0"]
+    ports: ["8501:8501"]
+
+  # ---- Observability -------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    volumes:
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  minio_data:
+  timescale_data:
