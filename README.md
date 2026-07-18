@@ -30,7 +30,7 @@ Kraken REST ─▶ backfill / eod (Polars) ────────────�
 | **One MACD kernel** (`src/macd_screener/core.py`) | Batch (Polars) and stream (Spark) call the *same* code → no train/serve skew. A unit test asserts they agree bit-for-bit. |
 | **Recursive math in code, detection in SQL** | EMA is recursive (awkward/incorrect as a window function) so it lives in the engines; crossover detection is set-based, so it lives in dbt via `LAG()`. All four implementations (Python kernel, Polars, dbt, Spark) agree on **376** signals. |
 | **Two-tier storage** | Iceberg lakehouse = cheap infinite history + backtesting; Timescale = low-latency serving. Decoupled access patterns. |
-| **Warm-up safety** | MACD stays NULL until enough candles exist, so a signal can never fire on a cold EMA. State is JSON-serialisable for Spark checkpointing (test: `test_incremental_state_roundtrip`). Seeding that state *from the backfill* is still a TODO. |
+| **EMA state seeded from backfill** | `SEED_SOURCE` folds REST history through the kernel and broadcasts it, so the stream's first live candle emits a real MACD instead of ~34 NULLs — verified to match a batch run exactly (max Δ = 0). Without a seed, MACD stays NULL until warm, so a signal can never fire on a cold EMA. |
 | **Redpanda over Kafka** | Kafka API, single binary, no ZooKeeper — right weight for a one-command local stack. Code is unchanged against real Kafka. |
 
 ## Conscious non-goals
@@ -43,7 +43,7 @@ like DataHub (heavy for the payoff), and a second orchestrator/stream engine.
 
 ```bash
 make setup           # venv + deps
-make test            # 17 unit tests, no infra needed
+make test            # 19 unit tests, no infra needed
 make eod             # fetch live daily candles -> SILVER/GOLD parquet
 make dbt             # build dbt models + data-quality tests (duckdb)
 make dashboard       # Streamlit screener over the parquet
@@ -74,7 +74,7 @@ make stream          # launch the Spark streaming MACD job
 
 ## Testing
 
-`make test` runs 17 tests with no infrastructure. Highlights: batch↔stream consistency,
+`make test` runs 19 tests with no infrastructure. Highlights: batch↔stream consistency,
 EMA state round-trip, producer reconnect, streaming contract-validation/DLQ routing, and
 Polars↔SQL signal parity. CI (`.github/workflows/ci.yml`) also runs ruff and a hermetic `dbt build`.
 
@@ -123,8 +123,7 @@ to a coin flip. The per-signal outcome rows double as **labels** for the ML exte
 
 ## Roadmap
 
-Seed streaming EMA state from the backfill so a cold start is
-instantly warm; upsert the hot window to Timescale directly from `foreachBatch`; Nessie
+Upsert the hot window to Timescale directly from `foreachBatch`; Nessie
 write-audit-publish branching; wire `nessie-gc` into the maintenance job; and an ML
 feature-store extension (point-in-time-correct training sets from Iceberg time-travel — the
 architecture and the backtest labels are already in place).

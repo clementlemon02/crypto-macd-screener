@@ -138,3 +138,38 @@ def test_no_signal_during_warmup():
     closes = list(range(1, 20))  # shorter than warm-up window
     macd_line, signal_line, _ = macd(closes)
     assert detect_signals(macd_line, signal_line) == []
+
+
+def test_from_history_seeds_warm_state():
+    """A stream seeded from backfill must emit real MACD on its FIRST live candle.
+
+    Without seeding the first ~34 candles are NULL (warm-up). This is what makes
+    live signals trustworthy immediately after a restart.
+    """
+    random.seed(7)
+    history = [100.0]
+    for _ in range(200):
+        history.append(history[-1] * (1 + random.uniform(-0.01, 0.01)))
+    live = [history[-1] * 1.01, history[-1] * 0.99]
+
+    # Cold start: first live candle is still in warm-up -> NULL.
+    cold = IncrementalMACD()
+    assert cold.update(live[0])[0] is None
+
+    # Seeded from history: first live candle already yields a value...
+    warm = IncrementalMACD.from_history(history)
+    warm_macd, warm_signal, _ = warm.update(live[0])
+    assert warm_macd is not None and warm_signal is not None
+
+    # ...and it equals what a full batch run over history+live would produce.
+    batch_macd, batch_signal, _ = macd(history + [live[0]])
+    assert _approx(warm_macd, batch_macd[-1])
+    assert _approx(warm_signal, batch_signal[-1])
+
+
+def test_seeded_state_survives_serialisation():
+    """The warm state must round-trip, since it is broadcast to Spark workers."""
+    closes = [50.0 + (i % 5) for i in range(120)]
+    warm = IncrementalMACD.from_history(closes)
+    restored = IncrementalMACD.from_state(warm.to_state())
+    assert _approx(restored.update(55.0)[0], IncrementalMACD.from_history(closes).update(55.0)[0])

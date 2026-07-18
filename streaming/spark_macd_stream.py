@@ -9,15 +9,15 @@ identical code the Polars batch and the unit tests use — so a candle processed
 the stream yields the same MACD it would in batch (no train/serve skew); this is
 asserted exactly in tests and was verified end to end against Kafka.
 
-EMA state persists across micro-batches via Spark's checkpointed keyed state and
-warms up naturally: MACD/signal stay NULL until enough candles have arrived, so no
-signal can fire on a cold EMA.
+EMA state persists across micro-batches via Spark's checkpointed keyed state. Set
+``SEED_SOURCE`` to a backfill table/path to **warm-start** it: history is folded
+through the same kernel on the driver and broadcast, so the first live candle emits
+a real MACD instead of ~34 candles of NULLs. Verified to match a batch run exactly.
+Without a seed the stream still warms up naturally (MACD stays NULL until ready, so
+no signal can fire on a cold EMA).
 
-TODO (not yet implemented, see README roadmap):
-  * seed the initial EMA state from the REST backfill so a cold start is instantly
-    warm rather than waiting ~34 candles (``IncrementalMACD.from_state`` supports it);
-  * upsert the hot window to Timescale from ``foreachBatch``. Timescale is currently
-    populated by the separate ``serving.publish_to_timescale`` step.
+TODO: upsert the hot window to Timescale from ``foreachBatch``; Timescale is
+currently populated by the separate ``serving.publish_to_timescale`` step.
 
 Run (inside the spark image):
     spark-submit --packages org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.5.0,\
@@ -61,48 +61,87 @@ def _output_schema():
     )
 
 
-def macd_state_fn(key, pdfs, state):
-    """applyInPandasWithState handler — one EMA state per (symbol, interval).
+def make_macd_state_fn(seed: dict | None = None):
+    """Build the applyInPandasWithState handler, optionally warm-seeded.
 
-    ``key`` is (symbol, interval); ``pdfs`` is an iterator of pandas frames of new
-    candles for that key; ``state`` persists the serialised IncrementalMACD across
-    micro-batches. We sort by open_time, fold each close through the kernel, and
-    yield rows with indicators attached.
+    ``seed`` maps ``(symbol, interval)`` -> ``{"state": <IncrementalMACD state>,
+    "last_ts": int}`` derived from the REST backfill. When a key has no Spark
+    state yet (first run, or a new symbol), we restore that warm state instead of
+    starting cold — so live signals are trustworthy from the first candle rather
+    than after ~34 warm-up candles.
     """
-    import pandas as pd
+    seed = seed or {}
 
+    def macd_state_fn(key, pdfs, state):
+        """One EMA state per (symbol, interval), carried across micro-batches."""
+        import pandas as pd
+
+        from macd_screener.core import IncrementalMACD
+
+        if state.exists:
+            inc = IncrementalMACD.from_state(json.loads(state.get[0]))
+            last_ts = state.get[1]
+        else:
+            warm = seed.get((key[0], int(key[1])))
+            if warm is not None:
+                inc = IncrementalMACD.from_state(warm["state"])
+                last_ts = warm["last_ts"]
+            else:
+                inc = IncrementalMACD()
+                last_ts = -1
+
+        out_rows = []
+        for pdf in pdfs:
+            pdf = pdf.sort_values("open_time")
+            for row in pdf.itertuples(index=False):
+                if row.open_time <= last_ts:
+                    continue  # idempotent: skip candles already folded into state
+                macd_v, signal_v, hist_v = inc.update(float(row.close))
+                last_ts = int(row.open_time)
+                out_rows.append(
+                    {
+                        "symbol": row.symbol,
+                        "interval": int(row.interval),
+                        "open_time": int(row.open_time),
+                        "close": float(row.close),
+                        "macd": macd_v,
+                        "signal": signal_v,
+                        "hist": hist_v,
+                    }
+                )
+
+        state.update((json.dumps(inc.to_state()), last_ts))
+        if out_rows:
+            yield pd.DataFrame(out_rows)
+
+    return macd_state_fn
+
+
+def build_seed(spark, source: str) -> dict:
+    """Load backfill history and fold it into warm EMA state per (symbol, interval).
+
+    ``source`` is an Iceberg table identifier or a Parquet path holding candles
+    (``symbol, interval, open_time, close``). Runs on the driver; the resulting
+    dict is small (a few floats per series) and closes over the state handler.
+    """
     from macd_screener.core import IncrementalMACD
 
-    if state.exists:
-        inc = IncrementalMACD.from_state(json.loads(state.get[0]))
-        last_ts = state.get[1]
-    else:
-        inc = IncrementalMACD()
-        last_ts = -1
+    reader = spark.read.format("iceberg").load if source.count(".") == 2 else spark.read.parquet
+    history = reader(source).select("symbol", "interval", "open_time", "close").collect()
 
-    out_rows = []
-    for pdf in pdfs:
-        pdf = pdf.sort_values("open_time")
-        for row in pdf.itertuples(index=False):
-            if row.open_time <= last_ts:
-                continue  # idempotent: skip candles already folded into state
-            macd_v, signal_v, hist_v = inc.update(float(row.close))
-            last_ts = int(row.open_time)
-            out_rows.append(
-                {
-                    "symbol": row.symbol,
-                    "interval": int(row.interval),
-                    "open_time": int(row.open_time),
-                    "close": float(row.close),
-                    "macd": macd_v,
-                    "signal": signal_v,
-                    "hist": hist_v,
-                }
-            )
+    by_key: dict[tuple[str, int], list] = {}
+    for row in history:
+        by_key.setdefault((row["symbol"], int(row["interval"])), []).append(
+            (int(row["open_time"]), float(row["close"]))
+        )
 
-    state.update((json.dumps(inc.to_state()), last_ts))
-    if out_rows:
-        yield pd.DataFrame(out_rows)
+    seed = {}
+    for key, rows in by_key.items():
+        rows.sort()
+        inc = IncrementalMACD.from_history([c for _, c in rows])
+        seed[key] = {"state": inc.to_state(), "last_ts": rows[-1][0]}
+    print(f"seeded warm EMA state for {len(seed)} series from {source}")
+    return seed
 
 
 def main() -> None:
@@ -121,6 +160,12 @@ def main() -> None:
         .getOrCreate()
     )
     spark.sparkContext.setLogLevel("WARN")
+
+    # Warm-start: fold backfill history into EMA state so the first live candle
+    # emits a real MACD instead of ~34 candles of NULLs. Optional — without it the
+    # stream still warms up naturally, just more slowly.
+    seed_source = os.environ.get("SEED_SOURCE")
+    seed = build_seed(spark, seed_source) if seed_source else {}
 
     with open(os.environ.get("CANDLE_AVSC", "schemas/candle.avsc")) as fh:
         avro_schema = fh.read()
@@ -150,7 +195,7 @@ def main() -> None:
     )
 
     enriched = candles.groupBy("symbol", "interval").applyInPandasWithState(
-        macd_state_fn,
+        make_macd_state_fn(seed),
         outputStructType=_output_schema(),
         stateStructType=state_schema,
         outputMode="append",

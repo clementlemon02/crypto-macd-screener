@@ -201,6 +201,26 @@ class IncrementalMACD:
         }
 
     @classmethod
+    def from_history(
+        cls,
+        closes: list[Number],
+        fast: int = FAST_PERIOD,
+        slow: int = SLOW_PERIOD,
+        signal: int = SIGNAL_PERIOD,
+    ) -> IncrementalMACD:
+        """Build an already-warm state by folding historical closes through the kernel.
+
+        This is how the streaming job avoids a cold start: seed from the REST
+        backfill so the first live candle emits a real MACD instead of NULLs for
+        the first ~34 candles. Because it uses the same :meth:`update` path, a
+        seeded stream produces exactly what a batch run would.
+        """
+        inc = cls(fast=fast, slow=slow, signal=signal)
+        for close in closes:
+            inc.update(close)
+        return inc
+
+    @classmethod
     def from_state(cls, state: dict) -> IncrementalMACD:
         obj = cls(fast=state["fast"], slow=state["slow"], signal=state["signal"])
         for name, ema_obj in (
