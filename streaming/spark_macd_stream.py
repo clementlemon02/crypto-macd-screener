@@ -16,8 +16,11 @@ a real MACD instead of ~34 candles of NULLs. Verified to match a batch run exact
 Without a seed the stream still warms up naturally (MACD stays NULL until ready, so
 no signal can fire on a cold EMA).
 
-TODO: upsert the hot window to Timescale from ``foreachBatch``; Timescale is
-currently populated by the separate ``serving.publish_to_timescale`` step.
+The Iceberg sink's ``foreachBatch`` also upserts each micro-batch into the
+Timescale hot serving table when ``TIMESCALE_JDBC`` is set (staging table +
+``INSERT ... ON CONFLICT``, since Spark's JDBC writer can only INSERT). That keeps
+the dashboard fresh at stream latency; the batch ``serving.publish_to_timescale``
+step remains the path for the dbt GOLD marts.
 
 Run (inside the spark image):
     spark-submit --packages org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.5.0,\
@@ -144,6 +147,46 @@ def build_seed(spark, source: str) -> dict:
     return seed
 
 
+def upsert_timescale(spark, batch_df) -> int:
+    """Upsert one micro-batch into the Timescale hot serving table.
+
+    Spark's JDBC writer can only INSERT, which would violate the primary key on
+    replay, so this does the standard two-step: land the batch in a staging table,
+    then run a real ``INSERT ... ON CONFLICT DO UPDATE`` over it. That keeps the
+    hot path idempotent, matching the batch publish step.
+
+    Configured by ``TIMESCALE_JDBC``; skipped entirely when unset.
+    """
+    jdbc = os.environ.get("TIMESCALE_JDBC")
+    if not jdbc:
+        return 0
+
+    user = os.environ.get("PG_USER", "macd")
+    password = os.environ.get("PG_PASSWORD", "macd")
+    staging = os.environ.get("TIMESCALE_STAGING", "candles_macd_staging")
+    props = {"user": user, "password": password, "driver": "org.postgresql.Driver"}
+
+    rows = batch_df.select("symbol", "interval", "open_time", "close", "macd", "signal", "hist")
+    rows.write.jdbc(jdbc, staging, mode="overwrite", properties=props)
+
+    conn = spark._sc._jvm.java.sql.DriverManager.getConnection(jdbc, user, password)
+    try:
+        stmt = conn.createStatement()
+        stmt.execute(f"""
+            INSERT INTO candles_macd (symbol, interval, open_time, ts, close, macd, signal, hist)
+            SELECT symbol, interval, open_time, to_timestamp(open_time),
+                   close, macd, signal, hist
+            FROM {staging}
+            ON CONFLICT (symbol, interval, ts) DO UPDATE SET
+              close = EXCLUDED.close, macd = EXCLUDED.macd,
+              signal = EXCLUDED.signal, hist = EXCLUDED.hist
+        """)
+        stmt.close()
+    finally:
+        conn.close()
+    return rows.count()
+
+
 def main() -> None:
     from pyspark.sql import SparkSession
     from pyspark.sql.avro.functions import from_avro
@@ -225,7 +268,14 @@ def main() -> None:
         )
 
         def _write_batch(batch_df, _epoch_id):
-            batch_df.writeTo(ICEBERG_SILVER).append()
+            batch_df.persist()  # read twice: Iceberg SILVER + the Timescale hot upsert
+            try:
+                batch_df.writeTo(ICEBERG_SILVER).append()
+                n = upsert_timescale(spark, batch_df)
+                if n:
+                    print(f"[stream] upserted {n} rows to Timescale hot table")
+            finally:
+                batch_df.unpersist()
 
         query = writer.foreachBatch(_write_batch).start()
     elif sink == "parquet":

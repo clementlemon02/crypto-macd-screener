@@ -19,6 +19,7 @@ Kraken REST ─▶ backfill / eod (Polars) ────────────�
         dbt (BRONZE ─▶ SILVER dedup ─▶ GOLD signals via LAG ─▶ screener mart) │
                                                                               │
         Dagster (EOD schedule + stream-freshness sensor + publish asset) ─────▶ Timescale
+        (the stream also upserts its hot window straight into Timescale)
                                                                               │
         DuckDB (interactive/backtest reads on Iceberg)          Streamlit dashboard
 ```
@@ -123,7 +124,7 @@ to a coin flip. The per-signal outcome rows double as **labels** for the ML exte
 
 ## Roadmap
 
-Upsert the hot window to Timescale directly from `foreachBatch`; Nessie
+Nessie
 write-audit-publish branching; wire `nessie-gc` into the maintenance job; and an ML
 feature-store extension (point-in-time-correct training sets from Iceberg time-travel — the
 architecture and the backtest labels are already in place).
