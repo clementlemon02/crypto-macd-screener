@@ -22,7 +22,7 @@ jobs:
 
       - name: Lint (ruff)
         run: |
-          ruff check src tests ingestion batch streaming serving scripts
+          ruff check src tests ingestion batch streaming serving scripts lake orchestration
           ruff format --check .
 
       - name: Unit tests
