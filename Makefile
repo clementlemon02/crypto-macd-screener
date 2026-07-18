@@ -36,6 +36,14 @@ stream:  ## Launch the Spark structured-streaming MACD job
 		--packages org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.5.0,org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1 \
 		streaming/spark_macd_stream.py
 
+backtest:  ## Run the distributed Spark signal backtest -> GOLD backtest tables
+	docker compose exec spark bash -lc 'touch /tmp/empty.conf'
+	docker compose exec -e PYTHONPATH=/app/src spark spark-submit \
+		--properties-file /tmp/empty.conf --driver-memory 1200m --master "local[2]" \
+		--conf spark.sql.shuffle.partitions=4 \
+		/app/lake/spark_backtest.py --source parquet \
+		--input /app/data/silver/candles_macd.parquet --out /app/data/gold_backtest
+
 publish:  ## Publish GOLD marts -> Timescale (needs `make dbt` first)
 	. .venv/bin/activate && PYTHONPATH=src \
 		TIMESCALE_DSN="host=localhost port=5433 dbname=macd user=macd password=macd" \

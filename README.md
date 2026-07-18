@@ -74,8 +74,20 @@ make stream          # launch the Spark streaming MACD job
 EMA state round-trip, streaming contract-validation/DLQ routing, and Polars↔SQL signal
 parity. CI (`.github/workflows/ci.yml`) also runs ruff and a hermetic `dbt build`.
 
+## Signal backtest
+
+`make backtest` runs the distributed Spark job (`lake/spark_backtest.py`) over the full
+SILVER history: it re-detects signals with the *same* semantics as dbt and the Python
+kernel (verified — all three agree on **376** signals), joins each to its forward returns
+at 1/5/10/20 candles, and aggregates win-rate per (symbol, signal type, horizon).
+
+Honest result: win rates land around **0.42–0.60** — MACD on daily crypto candles is close
+to a coin flip. The per-signal outcome rows double as **labels** for the ML extension below.
+
 ## Roadmap
 
-Backtesting at scale (Spark over full Iceberg history), signal-quality analytics,
-Nessie write-audit-publish, and an ML feature-store extension (point-in-time-correct
-training sets from Iceberg time-travel — the architecture is already set up for it).
+Land BRONZE in Iceberg and run dbt on the lakehouse (dbt-spark) so the medallion is
+complete in the lake; seed streaming EMA state from the backfill; upsert the hot window to
+Timescale directly from `foreachBatch`; persistent Nessie store + write-audit-publish; and
+an ML feature-store extension (point-in-time-correct training sets from Iceberg time-travel
+— the architecture and the backtest labels are already set up for it).
