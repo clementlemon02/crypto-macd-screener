@@ -63,6 +63,9 @@ make stream          # launch the Spark streaming MACD job
 | `ingestion/{backfill,ws_producer}.py` | REST backfill; WS→Redpanda producer (Avro, validation, DLQ) |
 | `batch/eod_polars.py` | Polars EOD MACD → SILVER/GOLD |
 | `streaming/spark_macd_stream.py` | Spark Structured Streaming stateful MACD |
+| `lake/build_medallion.py` | BRONZE→SILVER→GOLD in Iceberg (idempotent `MERGE INTO`) |
+| `lake/spark_backtest.py` | distributed signal backtest → forward returns + win-rate |
+| `lake/query_lakehouse.py` | DuckDB reader over Iceberg (locations resolved via Nessie) |
 | `dbt/models/{silver,gold}/` | SILVER clean/dedup, GOLD signals (`LAG`) + screener mart |
 | `serving/{publish_to_timescale,streamlit_app}.py` | Publish marts; dashboard |
 | `orchestration/definitions.py` | Dagster assets, EOD schedule, stream-freshness sensor |
@@ -73,6 +76,32 @@ make stream          # launch the Spark streaming MACD job
 `make test` runs 16 tests with no infrastructure. Highlights: batch↔stream consistency,
 EMA state round-trip, streaming contract-validation/DLQ routing, and Polars↔SQL signal
 parity. CI (`.github/workflows/ci.yml`) also runs ruff and a hermetic `dbt build`.
+
+## Lakehouse medallion
+
+`make medallion` builds the full medallion in Iceberg on MinIO, catalogued by Nessie:
+
+| Layer | Table | Contents |
+|---|---|---|
+| BRONZE | `lake.bronze.candles` | raw OHLCV, append-only/immutable |
+| SILVER | `lake.silver.candles_macd` | deduped candles + EMA/MACD/histogram |
+| GOLD | `lake.gold.signals`, `lake.gold.screener_latest` | signal events + screener mart |
+
+Two properties are verified, not just claimed:
+
+* **Idempotent** — BRONZE merges insert-only on `(symbol, interval, open_time)`, SILVER
+  merges upsert (Iceberg `MERGE INTO`). Re-running `make medallion` leaves row counts
+  identical (3605 / 3605 / 376 / 5).
+* **Consistent** — the lake's GOLD detects **376** signals, the same number as dbt, the
+  Python kernel and the Spark backtest. Four independent implementations agree.
+
+`make lakehouse` reads those Iceberg tables with **DuckDB** (its role in the engine split:
+fast single-node analytics; Spark is the writer). Table locations are resolved from Nessie,
+whose catalog is RocksDB-backed so it survives restarts.
+
+> Note: the lake's GOLD is built with **Spark SQL**, not dbt. dbt currently runs on the
+> DuckDB/Parquet serving path; moving it onto the lakehouse (dbt-spark over a Thrift
+> server) is still open — see Roadmap.
 
 ## Signal backtest
 
@@ -86,8 +115,9 @@ to a coin flip. The per-signal outcome rows double as **labels** for the ML exte
 
 ## Roadmap
 
-Land BRONZE in Iceberg and run dbt on the lakehouse (dbt-spark) so the medallion is
-complete in the lake; seed streaming EMA state from the backfill; upsert the hot window to
-Timescale directly from `foreachBatch`; persistent Nessie store + write-audit-publish; and
-an ML feature-store extension (point-in-time-correct training sets from Iceberg time-travel
-— the architecture and the backtest labels are already set up for it).
+Run dbt **on the lakehouse** (dbt-spark over a Thrift server) so GOLD is dbt-owned in
+Iceberg rather than Spark SQL; seed streaming EMA state from the backfill so a cold start is
+instantly warm; upsert the hot window to Timescale directly from `foreachBatch`; Nessie
+write-audit-publish branching; Iceberg orphan-file/snapshot expiry maintenance; and an ML
+feature-store extension (point-in-time-correct training sets from Iceberg time-travel — the
+architecture and the backtest labels are already in place).

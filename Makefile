@@ -36,6 +36,30 @@ stream:  ## Launch the Spark structured-streaming MACD job
 		--packages org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.5.0,org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1 \
 		streaming/spark_macd_stream.py
 
+ICEBERG_CONF = --conf spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions \
+	--conf spark.sql.catalog.lake=org.apache.iceberg.spark.SparkCatalog \
+	--conf spark.sql.catalog.lake.catalog-impl=org.apache.iceberg.nessie.NessieCatalog \
+	--conf spark.sql.catalog.lake.uri=http://nessie:19120/api/v2 \
+	--conf spark.sql.catalog.lake.ref=main \
+	--conf spark.sql.catalog.lake.warehouse=s3://warehouse \
+	--conf spark.sql.catalog.lake.io-impl=org.apache.iceberg.aws.s3.S3FileIO \
+	--conf spark.sql.catalog.lake.s3.endpoint=http://minio:9000 \
+	--conf spark.sql.catalog.lake.s3.path-style-access=true
+
+medallion:  ## Build BRONZE->SILVER->GOLD in the Iceberg lakehouse (add REFRESH=1 to rebuild)
+	docker compose exec spark bash -lc 'touch /tmp/empty.conf'
+	docker compose exec -e PYTHONPATH=/app/src spark spark-submit \
+		--properties-file /tmp/empty.conf \
+		--packages org.apache.iceberg:iceberg-nessie:1.5.0 \
+		--conf spark.jars.ivy=/tmp/.ivy2 --conf spark.executorEnv.PYTHONPATH=/app/src \
+		--driver-memory 1400m --master "local[2]" --conf spark.sql.shuffle.partitions=4 \
+		$(ICEBERG_CONF) \
+		/app/lake/build_medallion.py --bronze-src /app/data/bronze \
+		$(if $(REFRESH),--full-refresh,)
+
+lakehouse:  ## Query the Iceberg lakehouse with DuckDB (medallion row counts)
+	. .venv/bin/activate && PYTHONPATH=src python -m lake.query_lakehouse
+
 backtest:  ## Run the distributed Spark signal backtest -> GOLD backtest tables
 	docker compose exec spark bash -lc 'touch /tmp/empty.conf'
 	docker compose exec -e PYTHONPATH=/app/src spark spark-submit \

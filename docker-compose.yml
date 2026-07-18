@@ -40,6 +40,11 @@ services:
     image: ghcr.io/projectnessie/nessie:0.90.4
     environment:
       QUARKUS_HTTP_PORT: 19120
+      # RocksDB-backed version store: without this Nessie defaults to IN_MEMORY
+      # and the whole Iceberg catalog (every table ref) is lost on restart.
+      NESSIE_VERSION_STORE_TYPE: ROCKSDB
+      NESSIE_VERSION_STORE_PERSIST_ROCKS_DATABASE_PATH: /nessie/data
+    volumes: ["nessie_data:/nessie/data"]
     ports: ["19120:19120"]
 
   # ---- Spark (Iceberg-enabled) — streaming + batch/backtest ----------------
@@ -124,3 +129,4 @@ volumes:
   minio_data:
   timescale_data:
   redpanda_data:
+  nessie_data:

@@ -88,7 +88,7 @@ def macd(
 
     macd_line: list[OptFloat] = [
         (f - s) if (f is not None and s is not None) else None
-        for f, s in zip(ema_fast, ema_slow, strict=True)
+        for f, s in zip(ema_fast, ema_slow)  # noqa: B905 (3.9 worker: no strict=)
     ]
 
     # Signal EMA runs only over the defined tail of the MACD line so its SMA
@@ -103,7 +103,7 @@ def macd(
 
     histogram: list[OptFloat] = [
         (m - s) if (m is not None and s is not None) else None
-        for m, s in zip(macd_line, signal_line, strict=True)
+        for m, s in zip(macd_line, signal_line)  # noqa: B905 (3.9 worker: no strict=)
     ]
     return macd_line, signal_line, histogram
 
@@ -239,7 +239,7 @@ def detect_signals(
     prev_diff: OptFloat = None
     prev_macd: OptFloat = None
 
-    for i, (m, s) in enumerate(zip(macd_line, signal_line, strict=True)):
+    for i, (m, s) in enumerate(zip(macd_line, signal_line)):  # noqa: B905
         if m is not None and s is not None:
             diff = m - s
             if prev_diff is not None:

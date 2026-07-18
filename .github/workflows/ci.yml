@@ -6,6 +6,33 @@ on:
   pull_request:
 
 jobs:
+  # The MACD kernel is shipped to Spark executors, whose Python is 3.9 — older
+  # than this repo's 3.11 target. Syntax that is fine locally (PEP 604 `X | Y`
+  # at runtime, `zip(strict=)`) blows up only inside a Spark task, which is an
+  # expensive place to find out. This job runs the kernel on 3.9 to catch it.
+  kernel-py39:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: Kernel must import and run on the Spark worker's Python
+        run: |
+          PYTHONPATH=src python - <<'PY'
+          import sys
+          from macd_screener.core import IncrementalMACD, detect_signals, macd
+
+          closes = [100 + (i % 7) - 3 for i in range(80)]
+          macd_line, signal_line, hist = macd(closes)
+          inc = IncrementalMACD()
+          for c in closes:
+              inc.update(float(c))
+          assert inc.update(float(closes[-1]))[0] is not None
+          assert isinstance(detect_signals(macd_line, signal_line), list)
+          print("kernel OK on", sys.version.split()[0])
+          PY
+
   test:
     runs-on: ubuntu-latest
     steps:

@@ -50,9 +50,12 @@ def backfill_pair(
 
 def write_parquet(candles: list[Candle], out_dir: Path) -> Path:
     frame = candles_to_frame(candles)
+    # Partition dir key is `pair`, NOT `symbol`: a `symbol=` directory would be
+    # picked up by Spark's Hive partition discovery and *shadow* the canonical
+    # `symbol` column inside the files, silently rewriting "BTC/USD" as "BTC-USD".
     sym = candles[0].symbol.replace("/", "-")
     interval = candles[0].interval
-    dest = out_dir / f"symbol={sym}" / f"interval={interval}"
+    dest = out_dir / f"pair={sym}" / f"interval={interval}"
     dest.mkdir(parents=True, exist_ok=True)
     path = dest / "candles.parquet"
     frame.write_parquet(path)
