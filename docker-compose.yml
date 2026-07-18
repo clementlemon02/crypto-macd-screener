@@ -17,6 +17,8 @@ services:
       - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
       - --schema-registry-addr 0.0.0.0:8081
     ports: ["19092:19092", "8081:8081"]
+    # Persist the log so topics/offsets survive `docker compose down`.
+    volumes: ["redpanda_data:/var/lib/redpanda/data"]
     healthcheck:
       test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
       interval: 10s
@@ -106,7 +108,14 @@ services:
     image: grafana/grafana:11.1.0
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      # Local demo convenience: dashboards are viewable without logging in.
+      # Read-only (Viewer); editing still requires the admin login.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
+      # provisioning wires the Prometheus datasource + dashboard provider;
+      # without it Grafana starts empty and every panel shows "No data".
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["3000:3000"]
     depends_on: [prometheus]
@@ -114,3 +123,4 @@ services:
 volumes:
   minio_data:
   timescale_data:
+  redpanda_data:

@@ -1,0 +1,14 @@
+# Tells Grafana to load dashboard JSON from the mounted dashboards directory.
+apiVersion: 1
+
+providers:
+  - name: macd-pipeline
+    orgId: 1
+    folder: ""
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from ingestion.ws_producer import run, validate_candle
+from ingestion.ws_producer import run, run_forever, validate_candle
 
 
 def _good(**over):
@@ -123,3 +123,29 @@ def test_run_emits_on_rollover_and_routes_bad_to_dlq():
     assert pub.published[0]["open_time"] == 1_784_303_100  # 2026-07-17T15:45:00Z
     assert len(pub.dlq) == 1
     assert "OHLC" in pub.dlq[0][1] or "ordering" in pub.dlq[0][1]
+
+
+def test_run_forever_reconnects_after_stream_error():
+    """A dropped WebSocket must not kill the producer — it should reconnect.
+
+    Kraken closes long-lived connections, so this guards the supervisor loop.
+    """
+    attempts = {"n": 0}
+
+    def flaky_connect():
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise ConnectionError("no close frame received or sent")
+        return _FakeWS(
+            [
+                _ohlc_msg(_ws_row("2026-07-17T15:45:00.000000000Z")),
+                _ohlc_msg(_ws_row("2026-07-17T15:46:00.000000000Z")),
+            ]
+        )
+
+    pub = _FakePublisher()
+    asyncio.run(run_forever(publisher=pub, ws_connect=flaky_connect, max_backoff=0, max_restarts=2))
+
+    # Reconnected after the failure and still published the rolled-over candle.
+    assert attempts["n"] == 2
+    assert len(pub.published) == 1

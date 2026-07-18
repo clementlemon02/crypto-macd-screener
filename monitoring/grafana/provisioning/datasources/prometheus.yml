@@ -1,0 +1,14 @@
+# Provisioned Prometheus datasource. Without this, Grafana starts with no data
+# source and the provisioned dashboard renders "No data" on every panel.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s

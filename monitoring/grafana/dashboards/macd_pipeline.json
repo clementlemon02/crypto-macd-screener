@@ -1,45 +1,191 @@
 {
+  "uid": "macd-pipeline",
   "title": "MACD Pipeline Health",
+  "tags": ["macd", "redpanda", "streaming"],
+  "timezone": "browser",
   "schemaVersion": 39,
+  "version": 1,
   "editable": true,
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
   "panels": [
     {
+      "id": 1,
       "type": "stat",
-      "title": "Kafka consumer lag (candles)",
-      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 0 },
+      "title": "Ingest target up",
+      "description": "Prometheus scrape health for the Redpanda broker.",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "expr": "sum(redpanda_kafka_consumer_group_lag_sum{group=\"macd-stream\"})" }
-      ]
+        {
+          "refId": "A",
+          "expr": "up{job=\"redpanda\"}",
+          "datasource": { "type": "prometheus", "uid": "prometheus" }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "DOWN", "color": "red" },
+                "1": { "text": "UP", "color": "green" }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
     },
     {
+      "id": 2,
+      "type": "stat",
+      "title": "Unavailable partitions",
+      "description": "Should be 0. Non-zero means part of the log is not being served.",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(redpanda_cluster_unavailable_partitions)",
+          "datasource": { "type": "prometheus", "uid": "prometheus" }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Under-replicated replicas",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(redpanda_kafka_under_replicated_replicas)",
+          "datasource": { "type": "prometheus", "uid": "prometheus" }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Broker disk free",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min(redpanda_storage_disk_free_bytes)",
+          "datasource": { "type": "prometheus", "uid": "prometheus" }
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
+    },
+    {
+      "id": 5,
       "type": "timeseries",
-      "title": "Candles ingested / sec",
-      "gridPos": { "h": 6, "w": 16, "x": 8, "y": 0 },
+      "title": "Candles produced / sec",
+      "description": "Rate the Kraken WS producer writes records into Redpanda. Flat zero means the producer is down.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "expr": "rate(redpanda_kafka_request_bytes_total{topic=\"candles\"}[1m])" }
-      ]
+        {
+          "refId": "A",
+          "expr": "sum(rate(redpanda_kafka_records_produced_total[5m]))",
+          "legendFormat": "produced/s",
+          "datasource": { "type": "prometheus", "uid": "prometheus" }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "custom": { "fillOpacity": 10 } },
+        "overrides": []
+      }
     },
     {
+      "id": 6,
       "type": "timeseries",
-      "title": "Spark streaming batch duration (ms)",
-      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 6 },
+      "title": "Records fetched / sec (consumers)",
+      "description": "Rate consumers — e.g. the Spark streaming MACD job — read from Redpanda.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "expr": "spark_streaming_query_lastProgress_batchDuration" }
-      ]
+        {
+          "refId": "A",
+          "expr": "sum(rate(redpanda_kafka_records_fetched_total[5m]))",
+          "legendFormat": "fetched/s",
+          "datasource": { "type": "prometheus", "uid": "prometheus" }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "custom": { "fillOpacity": 10 } },
+        "overrides": []
+      }
     },
     {
-      "type": "stat",
-      "title": "SILVER freshness (s since last candle)",
-      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 6 },
-      "targets": [{ "expr": "macd_silver_freshness_seconds" }]
+      "id": 7,
+      "type": "timeseries",
+      "title": "Kafka request throughput",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(redpanda_kafka_request_bytes_total[5m])) by (redpanda_request)",
+          "legendFormat": "{{redpanda_request}}",
+          "datasource": { "type": "prometheus", "uid": "prometheus" }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "Bps", "custom": { "fillOpacity": 10 } },
+        "overrides": []
+      }
     },
     {
-      "type": "stat",
-      "title": "DLQ messages (bad candles)",
-      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 6 },
+      "id": 8,
+      "type": "timeseries",
+      "title": "Kafka request latency (p99 / p50)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "expr": "sum(redpanda_kafka_request_count{topic=\"candles.dlq\"})" }
-      ]
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum(rate(redpanda_kafka_request_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p99",
+          "datasource": { "type": "prometheus", "uid": "prometheus" }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.50, sum(rate(redpanda_kafka_request_latency_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p50",
+          "datasource": { "type": "prometheus", "uid": "prometheus" }
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
     }
   ]
 }

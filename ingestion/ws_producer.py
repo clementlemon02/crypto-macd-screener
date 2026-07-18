@@ -184,5 +184,43 @@ async def run(publisher: CandlePublisher | None = None, ws_connect=None) -> None
     publisher.flush()
 
 
+async def run_forever(
+    publisher: CandlePublisher | None = None,
+    ws_connect=None,
+    max_backoff: float = 60.0,
+    max_restarts: int | None = None,
+) -> None:
+    """Supervise :func:`run`, reconnecting with exponential backoff.
+
+    Kraken drops long-lived WebSocket connections (and networks blip), so a
+    single ``run()`` will eventually raise ``ConnectionClosedError``. Without a
+    supervisor the producer just dies and the stream silently stops. On each
+    reconnect the in-progress candle state resets, which is safe: candles are
+    keyed by ``(symbol, interval, open_time)`` and de-duplicated downstream.
+
+    ``max_restarts`` bounds the loop for tests; ``None`` means run forever.
+    """
+    publisher = publisher or CandlePublisher()
+    backoff = 1.0
+    restarts = 0
+    while True:
+        try:
+            await run(publisher=publisher, ws_connect=ws_connect)
+            backoff = 1.0  # clean exit -> reset backoff
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - supervisor must not die
+            print(
+                f"[ws_producer] stream error: {type(exc).__name__}: {exc}; "
+                f"reconnecting in {backoff:.0f}s"
+            )
+            publisher.flush()
+        restarts += 1
+        if max_restarts is not None and restarts >= max_restarts:
+            return
+        await asyncio.sleep(backoff)
+        backoff = min(backoff * 2, max_backoff)
+
+
 if __name__ == "__main__":
-    asyncio.run(run())
+    asyncio.run(run_forever())
