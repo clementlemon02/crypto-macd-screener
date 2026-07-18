@@ -60,7 +60,10 @@ jobs:
         env:
           DBT_PROFILES_DIR: .
           SILVER_PARQUET: ../data/silver/candles_macd.parquet
+          BRONZE_PARQUET: ../data/bronze/candles.parquet
           DBT_DUCKDB_PATH: ../data/warehouse.duckdb
         run: |
-          PYTHONPATH=../src python ../scripts/gen_sample_silver.py --out ../data/silver/candles_macd.parquet
+          PYTHONPATH=../src python ../scripts/gen_sample_silver.py \
+            --out ../data/silver/candles_macd.parquet \
+            --bronze-out ../data/bronze/candles.parquet
           dbt build

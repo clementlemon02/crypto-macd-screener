@@ -22,3 +22,18 @@ sources:
             tests: [not_null]
           - name: open_time
             tests: [not_null]
+
+  # BRONZE is written by Spark (lake/build_medallion.py), so it is a source, not a
+  # model. The ML feature table joins it for volume/high, which SILVER does not carry.
+  # hive_partitioning=false keeps DuckDB from adding the `pair=` path column.
+  - name: bronze
+    description: "Raw OHLCV candles, append-only."
+    tables:
+      - name: candles
+        meta:
+          external_location: "read_parquet('{{ env_var('BRONZE_PARQUET', 'data/bronze/**/*.parquet') }}', hive_partitioning=false)"
+        columns:
+          - name: symbol
+            tests: [not_null]
+          - name: open_time
+            tests: [not_null]

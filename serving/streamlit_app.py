@@ -28,7 +28,19 @@ def load_screener() -> pl.DataFrame:
         import psycopg
 
         with psycopg.connect(dsn) as conn:
-            return pl.read_database("SELECT * FROM screener_latest ORDER BY symbol", conn)
+            # LEFT JOIN so the screener still renders before any model is trained.
+            # Showing model confidence beside the rule-based signal is the point:
+            # it invites comparing the two rather than trusting either blindly.
+            return pl.read_database(
+                """
+                SELECT s.*, m.proba_up AS model_p_up, m.horizon AS model_horizon
+                FROM screener_latest s
+                LEFT JOIN ml_predictions m
+                  ON s.symbol = m.symbol AND s.interval = m.interval
+                ORDER BY s.symbol
+                """,
+                conn,
+            )
     # Local fallback: recompute the screener from Parquet with Polars (keeps the
     # serving image dependency-light — no duckdb needed).
     silver = os.environ.get("SILVER_PARQUET", "data/silver/candles_macd.parquet")

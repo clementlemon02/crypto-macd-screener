@@ -44,7 +44,7 @@ like DataHub (heavy for the payoff), and a second orchestrator/stream engine.
 
 ```bash
 make setup           # venv + deps
-make test            # 19 unit tests, no infra needed
+make test            # 26 unit tests, no infra needed
 make eod             # fetch live daily candles -> SILVER/GOLD parquet
 make dbt             # build dbt models + data-quality tests (duckdb)
 make dashboard       # Streamlit screener over the parquet
@@ -69,6 +69,8 @@ make stream          # launch the Spark streaming MACD job
 | `lake/query_lakehouse.py` | DuckDB reader over Iceberg (locations resolved via Nessie) |
 | `lake/maintenance.py` | Iceberg snapshot expiry / orphan cleanup (Nessie-aware) |
 | `lake/wap.py` | Write-Audit-Publish on a Nessie branch (audit gate before merge) |
+| `ml/{dataset,train,score}.py` | Nessie-tagged training sets, MLflow training, batch scoring |
+| `dbt/models/gold/gold_ml_{features,labels}.sql` | per-candle features (backward-only) and forward-return labels |
 | `dbt/models/{silver,gold}/` | SILVER clean/dedup, GOLD signals (`LAG`) + screener mart |
 | `serving/{publish_to_timescale,streamlit_app}.py` | Publish marts; dashboard |
 | `orchestration/definitions.py` | Dagster assets, EOD schedule, stream-freshness sensor |
@@ -76,7 +78,7 @@ make stream          # launch the Spark streaming MACD job
 
 ## Testing
 
-`make test` runs 19 tests with no infrastructure. Highlights: batch↔stream consistency,
+`make test` runs 26 tests with no infrastructure. Highlights: batch↔stream consistency,
 EMA state round-trip, producer reconnect, streaming contract-validation/DLQ routing, and
 Polars↔SQL signal parity. CI (`.github/workflows/ci.yml`) also runs ruff and a hermetic `dbt build`.
 
@@ -130,8 +132,36 @@ at 1/5/10/20 candles, and aggregates win-rate per (symbol, signal type, horizon)
 Honest result: win rates land around **0.42–0.60** — MACD on daily crypto candles is close
 to a coin flip. The per-signal outcome rows double as **labels** for the ML extension below.
 
+## ML (Phase 5)
+
+Per-candle features and labels are dbt models on the lakehouse; the model predicts
+whether price rises over the next N candles, and its confidence is served beside the
+rule-based signal.
+
+```
+make ml-dataset   # export a training set, pinned to a NEW NESSIE TAG
+make ml-train     # LogisticRegression vs majority baseline, tracked in MLflow
+make ml-score     # score latest candles -> Timescale -> dashboard column
+make mlflow-ui    # browse runs (sqlite backend, no extra container)
+```
+
+**The result is honest, and that is the point.** On ~3.3k daily rows the model scores
+**0.4433 accuracy vs a 0.5627 majority baseline**, test ROC-AUC **0.4228**, walk-forward
+CV **0.5075 ± 0.0314** — indistinguishable from a coin flip, exactly as the backtest
+predicted. `ml/train.py` prints that verdict rather than burying it. A model that
+"beat the market" on this data would be a bug report, not a result.
+
+What makes the pipeline trustworthy:
+
+| Property | How it is enforced |
+|---|---|
+| **No lookahead** | Every feature window is backward-only. Proven by a *prefix-invariance* test: recomputing features over a truncated series must reproduce the overlapping rows exactly — a peeking feature changes once the future exists. A deliberately leaky feature is asserted to fail the same check, so the guard cannot pass vacuously. |
+| **Reproducible** | Each export creates a **Nessie tag**. Re-exporting the same tag yields a byte-identical dataset (verified by sha256) — including **after `make gc`**, which is the point: bare Iceberg snapshots do *not* survive reclamation (an older snapshot here is already unreadable), but a tag keeps its content live. |
+| **Honest evaluation** | Time-based split (train strictly older than test, enforced in code, not just tests), walk-forward `TimeSeriesSplit` CV, and every model compared to a majority-class baseline. |
+| **Train/serve consistency** | Scoring reads the same `gold_ml_features` table the training set was built from — no second feature implementation to drift. |
+| **Scale-free features** | Prices differ 159,000x across the universe (BTC ~89,000 vs ADA ~0.56), so everything is normalised by `close`; verified that BTC and ADA feature magnitudes match. |
+
 ## Roadmap
 
-and an ML
-feature-store extension (point-in-time-correct training sets from Iceberg time-travel — the
-architecture and the backtest labels are already in place).
+and, for ML: more data (intraday/longer history) before any
+claim of predictive power, plus online scoring in the Spark stream.

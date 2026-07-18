@@ -109,6 +109,21 @@ maintain:  ## Iceberg maintenance: expire snapshots + remove orphan files
 		--driver-memory 1200m --master "local[2]" $(ICEBERG_CONF) \
 		/app/lake/maintenance.py
 
+ml-dataset:  ## Export a point-in-time training set, pinned to a new Nessie tag
+	. .venv/bin/activate && PYTHONPATH=src python -m ml.dataset --horizon $(or $(HORIZON),5)
+
+ml-train:  ## Train the direction classifier (DATASET=... or newest under data/ml)
+	. .venv/bin/activate && PYTHONPATH=src python -m ml.train \
+		--dataset $(or $(DATASET),$(shell ls -td data/ml/*/ 2>/dev/null | head -1))
+
+ml-score:  ## Score latest candles, publish model confidence to Timescale
+	. .venv/bin/activate && PYTHONPATH=src \
+		TIMESCALE_DSN="host=localhost port=5433 dbname=macd user=macd password=macd" \
+		python -m ml.score --horizon $(or $(HORIZON),5)
+
+mlflow-ui:  ## Browse MLflow runs (sqlite backend)
+	. .venv/bin/activate && mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
+
 lakehouse:  ## Query the Iceberg lakehouse with DuckDB (medallion row counts)
 	. .venv/bin/activate && PYTHONPATH=src python -m lake.query_lakehouse
 

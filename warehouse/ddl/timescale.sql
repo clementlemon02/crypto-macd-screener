@@ -34,6 +34,21 @@ CREATE TABLE IF NOT EXISTS signals (
 );
 CREATE INDEX IF NOT EXISTS signals_symbol_ts ON signals (symbol, ts DESC);
 
+-- ML predictions: model confidence for the latest candle per (symbol, interval).
+-- Shown beside the rule-based signal in the dashboard so the two can be compared.
+-- model_version records which MLflow run produced the score.
+CREATE TABLE IF NOT EXISTS ml_predictions (
+    symbol        TEXT   NOT NULL,
+    interval      INT    NOT NULL,
+    open_time     BIGINT NOT NULL,
+    horizon       INT    NOT NULL,
+    proba_up      DOUBLE PRECISION,
+    predicted_up  BOOLEAN,
+    model_version TEXT,
+    scored_at     TIMESTAMPTZ DEFAULT now(),
+    PRIMARY KEY (symbol, interval, open_time, horizon)
+);
+
 -- Screener mart: latest state per (symbol, interval) — one row, upserted.
 CREATE TABLE IF NOT EXISTS screener_latest (
     symbol            TEXT NOT NULL,

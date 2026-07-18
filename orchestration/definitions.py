@@ -116,6 +116,37 @@ def timescale_publish(context: AssetExecutionContext) -> None:
     )
 
 
+@asset(deps=[dbt_marts], group_name="ml")
+def ml_dataset(context: AssetExecutionContext) -> None:
+    """Export a point-in-time training set, pinned to a fresh Nessie tag.
+
+    The tag is what makes the dataset reproducible: nessie-gc is ref-aware, so a
+    tagged commit's files survive reclamation.
+    """
+    _run(context, "python", "-m", "ml.dataset", "--horizon", "5")
+
+
+@asset(deps=[ml_dataset], group_name="ml")
+def ml_model(context: AssetExecutionContext) -> None:
+    """Train the direction classifier and record the run in MLflow."""
+    newest = sorted(Path("data/ml").glob("*/"), key=lambda p: p.stat().st_mtime)[-1]
+    _run(context, "python", "-m", "ml.train", "--dataset", str(newest))
+
+
+@asset(deps=[ml_model], group_name="serving")
+def ml_predictions(context: AssetExecutionContext) -> None:
+    """Score the latest candles and publish model confidence to Timescale."""
+    _run(
+        context,
+        "python",
+        "-m",
+        "ml.score",
+        "--horizon",
+        "5",
+        extra_env={"TIMESCALE_DSN": TIMESCALE_DSN},
+    )
+
+
 # The daily job: run the whole batch lineage end to end.
 eod_job = define_asset_job("eod_refresh", selection=AssetSelection.all())
 
@@ -154,7 +185,15 @@ def stream_freshness_sensor(context):
 
 
 defs = Definitions(
-    assets=[bronze_candles, silver_macd, dbt_marts, timescale_publish],
+    assets=[
+        bronze_candles,
+        silver_macd,
+        dbt_marts,
+        timescale_publish,
+        ml_dataset,
+        ml_model,
+        ml_predictions,
+    ],
     jobs=[eod_job],
     schedules=[eod_schedule],
     sensors=[stream_freshness_sensor],

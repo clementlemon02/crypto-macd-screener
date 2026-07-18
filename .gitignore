@@ -22,6 +22,11 @@ target/
 # Dagster local instance
 .dagster_home/
 
+# MLflow tracking + artifacts (local sqlite backend)
+mlruns/
+mlartifacts/
+mlflow.db
+
 # OS / editor
 .DS_Store
 .idea/
