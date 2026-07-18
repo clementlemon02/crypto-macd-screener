@@ -70,8 +70,14 @@ def main() -> None:
             print("  " + " | ".join(str(v) for v in row))
         return
 
-    # Default: a medallion summary across all three layers.
-    for table in ("bronze.candles", "silver.candles_macd", "gold.signals", "gold.screener_latest"):
+    # Default: a medallion summary across all three layers. GOLD is dbt-owned, so
+    # the table names carry dbt's model names (gold_signals, gold_screener_latest).
+    for table in (
+        "bronze.candles",
+        "silver.candles_macd",
+        "gold.gold_signals",
+        "gold.gold_screener_latest",
+    ):
         try:
             scan = f"iceberg_scan('{metadata_location(table)}')"
             n = con.execute(f"select count(*) from {scan}").fetchone()[0]

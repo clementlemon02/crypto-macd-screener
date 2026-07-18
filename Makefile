@@ -57,6 +57,31 @@ medallion:  ## Build BRONZE->SILVER->GOLD in the Iceberg lakehouse (add REFRESH=
 		/app/lake/build_medallion.py --bronze-src /app/data/bronze \
 		$(if $(REFRESH),--full-refresh,)
 
+thrift:  ## Start the Spark Thrift server (needed by `make dbt-lake`)
+	docker compose exec spark bash -lc 'touch /tmp/empty.conf'
+	docker compose exec -d spark /opt/spark/sbin/start-thriftserver.sh \
+		--properties-file /tmp/empty.conf --master "local[2]" --driver-memory 1400m \
+		--packages org.apache.iceberg:iceberg-nessie:1.5.0 --conf spark.jars.ivy=/tmp/.ivy2 \
+		$(ICEBERG_CONF) --conf spark.sql.defaultCatalog=lake \
+		--hiveconf hive.server2.thrift.port=10000 \
+		--hiveconf hive.server2.thrift.bind.host=0.0.0.0
+	@echo "thrift starting; it needs ~60s and a 'default' namespace (make thrift-init)"
+
+thrift-init:  ## Create the namespaces dbt-spark expects in the lake catalog
+	. .venv/bin/activate && python -c "\
+from pyhive import hive; c=hive.Connection(host='localhost',port=10000,database='silver').cursor(); \
+[c.execute('CREATE NAMESPACE IF NOT EXISTS '+n) for n in ('default','gold')]; print('namespaces ready')"
+
+dbt-lake:  ## Build GOLD in the Iceberg lakehouse with dbt (needs `make thrift`)
+	. .venv/bin/activate && cd dbt && DBT_PROFILES_DIR=. dbt build --target spark
+
+maintain:  ## Iceberg maintenance: expire snapshots + remove orphan files
+	docker compose exec spark bash -lc 'touch /tmp/empty.conf'
+	docker compose exec spark spark-submit --properties-file /tmp/empty.conf \
+		--packages org.apache.iceberg:iceberg-nessie:1.5.0 --conf spark.jars.ivy=/tmp/.ivy2 \
+		--driver-memory 1200m --master "local[2]" $(ICEBERG_CONF) \
+		/app/lake/maintenance.py
+
 lakehouse:  ## Query the Iceberg lakehouse with DuckDB (medallion row counts)
 	. .venv/bin/activate && PYTHONPATH=src python -m lake.query_lakehouse
 

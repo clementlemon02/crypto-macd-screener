@@ -4,7 +4,10 @@
 -- dashboard renders: current MACD/signal/histogram plus the most recent signal
 -- event and how many candles ago it fired.
 
-{{ config(materialized="table") }}
+{{ config(
+    materialized="table",
+    file_format=("iceberg" if target.type == "spark" else none),
+) }}
 
 with latest_candle as (
     select *

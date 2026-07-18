@@ -10,7 +10,10 @@
 --   zero_up  :  macd           goes <= 0  ->  > 0
 --   zero_down:  macd           goes >= 0  ->  < 0
 
-{{ config(materialized="table") }}
+{{ config(
+    materialized="table",
+    file_format=("iceberg" if target.type == "spark" else none),
+) }}
 
 -- Crossovers need both macd AND signal defined; the LAG runs over that window.
 with cross_windowed as (
@@ -60,8 +63,8 @@ crossovers as (
 
 select
     -- deterministic surrogate key -> idempotent signal identity (dedupe on replay)
-    md5(symbol || '|' || cast(interval as varchar) || '|'
-        || cast(open_time as varchar) || '|' || signal_type) as signal_id,
+    md5(symbol || '|' || cast(interval as string) || '|'
+        || cast(open_time as string) || '|' || signal_type) as signal_id,
     symbol,
     interval,
     open_time,

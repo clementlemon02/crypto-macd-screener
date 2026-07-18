@@ -18,12 +18,15 @@ macd_screener:
         - parquet
       threads: 4
 
+    # Lakehouse target: dbt builds GOLD as Iceberg tables through the Spark
+    # Thrift server. The server runs with spark.sql.defaultCatalog=lake (Nessie),
+    # so `schema: gold` resolves to lake.gold.<model>.
     spark:
       type: spark
       method: thrift
-      host: "{{ env_var('SPARK_THRIFT_HOST', 'spark-thrift') }}"
-      port: 10000
+      host: "{{ env_var('SPARK_THRIFT_HOST', 'localhost') }}"
+      port: "{{ env_var('SPARK_THRIFT_PORT', '10000') | int }}"
       schema: gold
-      threads: 4
+      threads: 1
       connect_retries: 5
       connect_timeout: 60

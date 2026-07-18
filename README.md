@@ -28,9 +28,9 @@ Kraken REST ─▶ backfill / eod (Polars) ────────────�
 | Decision | Reason |
 |---|---|
 | **One MACD kernel** (`src/macd_screener/core.py`) | Batch (Polars) and stream (Spark) call the *same* code → no train/serve skew. A unit test asserts they agree bit-for-bit. |
-| **Recursive math in code, detection in SQL** | EMA is recursive (awkward/incorrect as a window function) so it lives in the engines; crossover detection is set-based, so it lives in dbt via `LAG()`. Both produce identical signals (verified: 381 = 381 on live data). |
+| **Recursive math in code, detection in SQL** | EMA is recursive (awkward/incorrect as a window function) so it lives in the engines; crossover detection is set-based, so it lives in dbt via `LAG()`. All four implementations (Python kernel, Polars, dbt, Spark) agree on **376** signals. |
 | **Two-tier storage** | Iceberg lakehouse = cheap infinite history + backtesting; Timescale = low-latency serving. Decoupled access patterns. |
-| **EMA state seeded from backfill** | Streaming EMA is warmed from REST history so signals never fire on a cold indicator. State is JSON-serialisable for Spark checkpointing (test: `test_incremental_state_roundtrip`). |
+| **Warm-up safety** | MACD stays NULL until enough candles exist, so a signal can never fire on a cold EMA. State is JSON-serialisable for Spark checkpointing (test: `test_incremental_state_roundtrip`). Seeding that state *from the backfill* is still a TODO. |
 | **Redpanda over Kafka** | Kafka API, single binary, no ZooKeeper — right weight for a one-command local stack. Code is unchanged against real Kafka. |
 
 ## Conscious non-goals
@@ -43,7 +43,7 @@ like DataHub (heavy for the payoff), and a second orchestrator/stream engine.
 
 ```bash
 make setup           # venv + deps
-make test            # 16 unit tests, no infra needed
+make test            # 17 unit tests, no infra needed
 make eod             # fetch live daily candles -> SILVER/GOLD parquet
 make dbt             # build dbt models + data-quality tests (duckdb)
 make dashboard       # Streamlit screener over the parquet
@@ -63,9 +63,10 @@ make stream          # launch the Spark streaming MACD job
 | `ingestion/{backfill,ws_producer}.py` | REST backfill; WS→Redpanda producer (Avro, validation, DLQ) |
 | `batch/eod_polars.py` | Polars EOD MACD → SILVER/GOLD |
 | `streaming/spark_macd_stream.py` | Spark Structured Streaming stateful MACD |
-| `lake/build_medallion.py` | BRONZE→SILVER→GOLD in Iceberg (idempotent `MERGE INTO`) |
+| `lake/build_medallion.py` | BRONZE→SILVER in Iceberg (idempotent `MERGE INTO`); dbt builds GOLD |
 | `lake/spark_backtest.py` | distributed signal backtest → forward returns + win-rate |
 | `lake/query_lakehouse.py` | DuckDB reader over Iceberg (locations resolved via Nessie) |
+| `lake/maintenance.py` | Iceberg snapshot expiry / orphan cleanup (Nessie-aware) |
 | `dbt/models/{silver,gold}/` | SILVER clean/dedup, GOLD signals (`LAG`) + screener mart |
 | `serving/{publish_to_timescale,streamlit_app}.py` | Publish marts; dashboard |
 | `orchestration/definitions.py` | Dagster assets, EOD schedule, stream-freshness sensor |
@@ -73,25 +74,31 @@ make stream          # launch the Spark streaming MACD job
 
 ## Testing
 
-`make test` runs 16 tests with no infrastructure. Highlights: batch↔stream consistency,
-EMA state round-trip, streaming contract-validation/DLQ routing, and Polars↔SQL signal
-parity. CI (`.github/workflows/ci.yml`) also runs ruff and a hermetic `dbt build`.
+`make test` runs 17 tests with no infrastructure. Highlights: batch↔stream consistency,
+EMA state round-trip, producer reconnect, streaming contract-validation/DLQ routing, and
+Polars↔SQL signal parity. CI (`.github/workflows/ci.yml`) also runs ruff and a hermetic `dbt build`.
 
 ## Lakehouse medallion
 
 `make medallion` builds the full medallion in Iceberg on MinIO, catalogued by Nessie:
 
-| Layer | Table | Contents |
-|---|---|---|
-| BRONZE | `lake.bronze.candles` | raw OHLCV, append-only/immutable |
-| SILVER | `lake.silver.candles_macd` | deduped candles + EMA/MACD/histogram |
-| GOLD | `lake.gold.signals`, `lake.gold.screener_latest` | signal events + screener mart |
+| Layer | Table | Built by | Contents |
+|---|---|---|---|
+| BRONZE | `lake.bronze.candles` | Spark | raw OHLCV, append-only/immutable |
+| SILVER | `lake.silver.candles_macd` | Spark | deduped candles + EMA/MACD/histogram |
+| GOLD | `lake.gold.gold_signals`, `lake.gold.gold_screener_latest` | **dbt** | signal events + screener mart |
+
+The split is decision #3 made literal: **Spark** owns BRONZE/SILVER because the recursive
+EMA needs the Python kernel, and **dbt** owns GOLD because crossover detection is set-based
+SQL. `make medallion` builds the first two; `make dbt-lake` builds GOLD as Iceberg tables
+through the Spark Thrift server (`make thrift` + `make thrift-init` once), running the same
+16 model+test checks as the local target.
 
 Two properties are verified, not just claimed:
 
 * **Idempotent** — BRONZE merges insert-only on `(symbol, interval, open_time)`, SILVER
   merges upsert (Iceberg `MERGE INTO`). Re-running `make medallion` leaves row counts
-  identical (3605 / 3605 / 376 / 5).
+  identical (3605 BRONZE / 3605 SILVER).
 * **Consistent** — the lake's GOLD detects **376** signals, the same number as dbt, the
   Python kernel and the Spark backtest. Four independent implementations agree.
 
@@ -99,9 +106,10 @@ Two properties are verified, not just claimed:
 fast single-node analytics; Spark is the writer). Table locations are resolved from Nessie,
 whose catalog is RocksDB-backed so it survives restarts.
 
-> Note: the lake's GOLD is built with **Spark SQL**, not dbt. dbt currently runs on the
-> DuckDB/Parquet serving path; moving it onto the lakehouse (dbt-spark over a Thrift
-> server) is still open — see Roadmap.
+**Maintenance** (`make maintain`): expires snapshots and removes orphan files. Under Nessie,
+Iceberg-native GC is *disabled by design* — a snapshot unreferenced on `main` may still be live
+on another branch — so the job detects that and points at the ref-aware `nessie-gc` tool rather
+than silently doing nothing.
 
 ## Signal backtest
 
@@ -115,9 +123,8 @@ to a coin flip. The per-signal outcome rows double as **labels** for the ML exte
 
 ## Roadmap
 
-Run dbt **on the lakehouse** (dbt-spark over a Thrift server) so GOLD is dbt-owned in
-Iceberg rather than Spark SQL; seed streaming EMA state from the backfill so a cold start is
+Seed streaming EMA state from the backfill so a cold start is
 instantly warm; upsert the hot window to Timescale directly from `foreachBatch`; Nessie
-write-audit-publish branching; Iceberg orphan-file/snapshot expiry maintenance; and an ML
+write-audit-publish branching; wire `nessie-gc` into the maintenance job; and an ML
 feature-store extension (point-in-time-correct training sets from Iceberg time-travel — the
 architecture and the backtest labels are already in place).

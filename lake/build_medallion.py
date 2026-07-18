@@ -5,8 +5,10 @@ record + analytics), while Timescale keeps only the hot serving slice.
 
   BRONZE  lake.bronze.candles         raw OHLCV candles, append-only/immutable
   SILVER  lake.silver.candles_macd    deduped candles + EMA/MACD/histogram
-  GOLD    lake.gold.signals           one row per detected signal event
-          lake.gold.screener_latest   latest state per (symbol, interval)
+GOLD is **not** built here: dbt owns it (``dbt build --target spark`` ->
+``lake.gold.gold_signals`` / ``lake.gold.gold_screener_latest``). That split is
+deliberate — the recursive EMA needs the Python kernel, the set-based signal
+detection belongs in dbt SQL (plan decision #3).
 
 Two design decisions from the plan are implemented here:
 
@@ -140,88 +142,6 @@ def build_silver(spark) -> int:
     return spark.table(f"{CATALOG}.silver.candles_macd").count()
 
 
-def build_gold(spark) -> tuple[int, int]:
-    """Detect signals + build the screener mart from SILVER.
-
-    GOLD is fully derived, so it is rebuilt (createOrReplace) rather than merged.
-    Detection mirrors dbt gold_signals: crossovers need macd AND signal defined,
-    zero-crosses depend on macd only, and UNION ALL (not CASE) so a candle that is
-    both a crossover and a zero-cross emits both rows.
-    """
-    spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {CATALOG}.gold")
-    silver_tbl = f"{CATALOG}.silver.candles_macd"
-
-    spark.sql(f"""
-        select symbol, interval, open_time, close, macd, signal,
-               macd - signal as diff,
-               lag(macd - signal) over (
-                   partition by symbol, interval order by open_time
-               ) as prev_diff
-        from {silver_tbl}
-        where macd is not null and signal is not null
-    """).createOrReplaceTempView("cross_w")
-
-    spark.sql(f"""
-        select symbol, interval, open_time, close, macd, signal,
-               lag(macd) over (
-                   partition by symbol, interval order by open_time
-               ) as prev_macd
-        from {silver_tbl}
-        where macd is not null
-    """).createOrReplaceTempView("zero_w")
-
-    signals = spark.sql("""
-        select md5(concat_ws('|', symbol, cast(interval as string),
-                             cast(open_time as string), signal_type)) as signal_id, *
-        from (
-            select symbol, interval, open_time, close, macd, signal,
-                   'bullish_crossover' as signal_type
-            from cross_w where prev_diff <= 0 and diff > 0
-            union all
-            select symbol, interval, open_time, close, macd, signal, 'bearish_crossover'
-            from cross_w where prev_diff >= 0 and diff < 0
-            union all
-            select symbol, interval, open_time, close, macd, signal, 'zero_cross_up'
-            from zero_w where prev_macd <= 0 and macd > 0
-            union all
-            select symbol, interval, open_time, close, macd, signal, 'zero_cross_down'
-            from zero_w where prev_macd >= 0 and macd < 0
-        ) s
-    """)
-    signals.writeTo(f"{CATALOG}.gold.signals").createOrReplace()
-
-    screener = spark.sql(f"""
-        with latest_candle as (
-            select * from (
-                select *, row_number() over (
-                    partition by symbol, interval order by open_time desc
-                ) rn
-                from {silver_tbl} where macd is not null and signal is not null
-            ) t where rn = 1
-        ),
-        latest_signal as (
-            select * from (
-                select symbol, interval, open_time as signal_time, signal_type,
-                       row_number() over (
-                           partition by symbol, interval order by open_time desc
-                       ) rn
-                from {CATALOG}.gold.signals
-            ) t where rn = 1
-        )
-        select c.symbol, c.interval, c.open_time as as_of_time, c.close,
-               c.macd, c.signal, c.hist,
-               case when c.hist >= 0 then 'up' else 'down' end as momentum,
-               s.signal_type as last_signal_type, s.signal_time as last_signal_time
-        from latest_candle c
-        left join latest_signal s on c.symbol = s.symbol and c.interval = s.interval
-    """)
-    screener.writeTo(f"{CATALOG}.gold.screener_latest").createOrReplace()
-    return (
-        spark.table(f"{CATALOG}.gold.signals").count(),
-        spark.table(f"{CATALOG}.gold.screener_latest").count(),
-    )
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build the Iceberg medallion")
     ap.add_argument("--bronze-src", default="/app/data/bronze", help="raw candle parquet root")
@@ -249,13 +169,8 @@ def main() -> None:
 
     n_bronze = build_bronze(spark, args.bronze_src)
     n_silver = build_silver(spark)
-    n_signals, n_screener = build_gold(spark)
 
-    print(
-        f"MEDALLION bronze={n_bronze} silver={n_silver} "
-        f"gold_signals={n_signals} gold_screener={n_screener}"
-    )
-    spark.sql(f"select * from {CATALOG}.gold.screener_latest order by symbol").show(truncate=False)
+    print(f"MEDALLION bronze={n_bronze} silver={n_silver} (GOLD is built by dbt: `make dbt-lake`)")
 
 
 if __name__ == "__main__":
