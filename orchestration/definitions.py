@@ -45,7 +45,12 @@ TIMESCALE_DSN = os.environ.get(
 )
 
 
-def _run(context: AssetExecutionContext, *cmd: str, cwd: Path | None = None, extra_env: dict | None = None) -> None:
+def _run(
+    context: AssetExecutionContext,
+    *cmd: str,
+    cwd: Path | None = None,
+    extra_env: dict | None = None,
+) -> None:
     """Run a pipeline entrypoint as a subprocess, streaming output to the log.
 
     The child env always carries PYTHONPATH=src so the macd_screener package
@@ -54,8 +59,11 @@ def _run(context: AssetExecutionContext, *cmd: str, cwd: Path | None = None, ext
     env = {**os.environ, "PYTHONPATH": SRC, **(extra_env or {})}
     context.log.info("exec: %s (cwd=%s)", " ".join(cmd), cwd or REPO_ROOT)
     proc = subprocess.run(
-        cmd, cwd=str(cwd or REPO_ROOT), env=env,
-        capture_output=True, text=True,
+        cmd,
+        cwd=str(cwd or REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
     )
     if proc.stdout:
         context.log.info(proc.stdout.strip())
@@ -69,7 +77,9 @@ def _run(context: AssetExecutionContext, *cmd: str, cwd: Path | None = None, ext
 @asset(group_name="batch")
 def bronze_candles(context: AssetExecutionContext) -> None:
     """Kraken REST daily history -> BRONZE parquet (system of record)."""
-    _run(context, "python", "-m", "ingestion.backfill", "--interval", "1440", "--out", "data/bronze")
+    _run(
+        context, "python", "-m", "ingestion.backfill", "--interval", "1440", "--out", "data/bronze"
+    )
 
 
 @asset(deps=[bronze_candles], group_name="batch")
@@ -82,7 +92,9 @@ def silver_macd(context: AssetExecutionContext) -> None:
 def dbt_marts(context: AssetExecutionContext) -> None:
     """dbt build: GOLD signals + screener mart + data-quality tests (DuckDB)."""
     _run(
-        context, "dbt", "build",
+        context,
+        "dbt",
+        "build",
         cwd=REPO_ROOT / "dbt",
         extra_env={
             "DBT_PROFILES_DIR": ".",
@@ -96,7 +108,10 @@ def dbt_marts(context: AssetExecutionContext) -> None:
 def timescale_publish(context: AssetExecutionContext) -> None:
     """Upsert GOLD marts -> Timescale serving tables (idempotent)."""
     _run(
-        context, "python", "-m", "serving.publish_to_timescale",
+        context,
+        "python",
+        "-m",
+        "serving.publish_to_timescale",
         extra_env={"TIMESCALE_DSN": TIMESCALE_DSN, "DBT_DUCKDB_PATH": DUCKDB_PATH},
     )
 
@@ -132,7 +147,9 @@ def stream_freshness_sensor(context):
 
     age = time.time() - last_ts
     if age > max_age:
-        return RunRequest(run_key=f"stale-{int(last_ts)}", tags={"reason": f"stream stale {int(age)}s"})
+        return RunRequest(
+            run_key=f"stale-{int(last_ts)}", tags={"reason": f"stream stale {int(age)}s"}
+        )
     return SkipReason(f"stream fresh ({int(age)}s)")
 
 

@@ -2,12 +2,22 @@
 
 Consumes Avro candles from Redpanda, maintains **per-symbol EMA state** across
 micro-batches with ``applyInPandasWithState``, and writes candles-with-indicators
-to Iceberg SILVER + upserts the hot window to Timescale.
+to Iceberg SILVER (sink configurable: iceberg | parquet | console).
 
 The stateful math is delegated to ``macd_screener.core.IncrementalMACD`` — the
 identical code the Polars batch and the unit tests use — so a candle processed by
-the stream yields the same MACD it would in batch (no train/serve skew). State is
-seeded from the REST backfill so signals are never emitted on a cold EMA.
+the stream yields the same MACD it would in batch (no train/serve skew); this is
+asserted exactly in tests and was verified end to end against Kafka.
+
+EMA state persists across micro-batches via Spark's checkpointed keyed state and
+warms up naturally: MACD/signal stay NULL until enough candles have arrived, so no
+signal can fire on a cold EMA.
+
+TODO (not yet implemented, see README roadmap):
+  * seed the initial EMA state from the REST backfill so a cold start is instantly
+    warm rather than waiting ~34 candles (``IncrementalMACD.from_state`` supports it);
+  * upsert the hot window to Timescale from ``foreachBatch``. Timescale is currently
+    populated by the separate ``serving.publish_to_timescale`` step.
 
 Run (inside the spark image):
     spark-submit --packages org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.5.0,\
@@ -152,17 +162,15 @@ def main() -> None:
     # TRIGGER=availableNow drains the topic once then stops (deterministic
     # verification); the default keeps the query running live.
     sink = os.environ.get("SINK", "iceberg")
-    writer = enriched.writeStream.outputMode("append").option(
-        "checkpointLocation", CHECKPOINT
-    )
+    writer = enriched.writeStream.outputMode("append").option("checkpointLocation", CHECKPOINT)
     if os.environ.get("TRIGGER") == "availableNow":
         writer = writer.trigger(availableNow=True)
 
     if sink == "iceberg":
         # foreachBatch: each micro-batch is a normal DataFrame, so its batch write
         # does the columnar->row conversion that Iceberg's *streaming* writer can't
-        # do against applyInPandasWithState output. This is also where the hot
-        # window is upserted to Timescale in the full stack.
+        # do against applyInPandasWithState output. (The Timescale hot upsert would
+        # also hook in here — see the TODO in the module docstring.)
         namespace = ICEBERG_SILVER.rsplit(".", 1)[0]
         spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {namespace}")
         spark.sql(

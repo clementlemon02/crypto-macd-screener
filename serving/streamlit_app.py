@@ -44,8 +44,14 @@ def load_screener() -> pl.DataFrame:
             momentum=pl.when(pl.col("hist") >= 0).then(pl.lit("up")).otherwise(pl.lit("down"))
         )
         .select(
-            "symbol", "interval", pl.col("open_time").alias("as_of_time"),
-            "close", "macd", "signal", "hist", "momentum",
+            "symbol",
+            "interval",
+            pl.col("open_time").alias("as_of_time"),
+            "close",
+            "macd",
+            "signal",
+            "hist",
+            "momentum",
         )
         .sort("symbol")
     )

@@ -85,8 +85,12 @@ def _upsert_screener(cur, rows: list[dict]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Publish GOLD marts -> Timescale")
     ap.add_argument("--duckdb", default=os.environ.get("DBT_DUCKDB_PATH", "data/warehouse.duckdb"))
-    ap.add_argument("--hot-window", type=int, default=500,
-                    help="candles per (symbol, interval) to keep hot in Timescale")
+    ap.add_argument(
+        "--hot-window",
+        type=int,
+        default=500,
+        help="candles per (symbol, interval) to keep hot in Timescale",
+    )
     args = ap.parse_args()
 
     duck = duckdb.connect(args.duckdb, read_only=True)
@@ -101,8 +105,11 @@ def main() -> None:
         ) WHERE rn <= {args.hot_window}
         """,
     )
-    signals = _fetch(duck, "SELECT signal_id, symbol, interval, open_time, signal_type, "
-                           "close, macd, signal FROM gold_signals")
+    signals = _fetch(
+        duck,
+        "SELECT signal_id, symbol, interval, open_time, signal_type, "
+        "close, macd, signal FROM gold_signals",
+    )
     screener = _fetch(duck, "SELECT * FROM gold_screener_latest")
     duck.close()
 
@@ -112,8 +119,10 @@ def main() -> None:
         _upsert_screener(cur, screener)
         conn.commit()
 
-    print(f"Published to Timescale: candles={len(candles)} signals={len(signals)} "
-          f"screener={len(screener)}")
+    print(
+        f"Published to Timescale: candles={len(candles)} signals={len(signals)} "
+        f"screener={len(screener)}"
+    )
 
 
 if __name__ == "__main__":
