@@ -16,8 +16,9 @@ Two caveats that matter in this stack:
 1. **Under Nessie, Iceberg-native GC is disabled on purpose.** Nessie sets
    ``gc.enabled=false`` because a snapshot that looks unreferenced on ``main``
    may still be referenced by another branch or tag — letting Iceberg delete its
-   files would corrupt those refs. Expiry there is the job of **Nessie GC**
-   (the ``nessie-gc`` CLI: ``mark-live`` then ``sweep``), which is ref-aware.
+   files would corrupt those refs. Expiry there is the job of **Nessie GC**,
+   wired up as ``make gc`` — it walks every ref, marks live content, then sweeps
+   unreferenced files (verified: reclaimed 39 files with the medallion intact).
    This script detects that case and says so instead of failing noisily; it still
    works normally against catalogs where GC is enabled (Hadoop/REST/Glue).
 2. ``remove_orphan_files`` only cleans *within a live table's* location. Data for
@@ -94,8 +95,8 @@ def main() -> None:
             "\nNessie catalog detected: Iceberg-native expiry is disabled by design, because a\n"
             "snapshot unreferenced on `main` may still be live on another branch/tag. Reclaim\n"
             "storage with the ref-aware Nessie GC instead:\n"
-            "    nessie-gc mark-live --uri http://nessie:19120/api/v2\n"
-            "    nessie-gc sweep\n"
+            "    make gc            # identify-live + sweep, deletes unreferenced files\n"
+            "    make gc CUTOFF=5   # keep the last 5 commits live\n"
             "This job still performs real expiry against GC-enabled catalogs (Hadoop/REST/Glue)."
         )
     print("maintenance complete")

@@ -90,6 +90,18 @@ wap:  ## Write-Audit-Publish a SILVER rebuild on a Nessie branch (FAIL=1 to prov
 		# NESSIE_CONF must come last: it re-declares spark.sql.extensions to include
 		# the Nessie extension, and a later --conf wins.
 
+NESSIE_VERSION = 0.90.4
+
+gc:  ## Reclaim lakehouse storage with ref-aware Nessie GC (CUTOFF=1 commit by default)
+	docker compose exec spark bash -lc '\
+	  [ -f /tmp/nessie-gc.jar ] || curl -sSL -o /tmp/nessie-gc.jar \
+	    https://github.com/projectnessie/nessie/releases/download/nessie-$(NESSIE_VERSION)/nessie-gc-$(NESSIE_VERSION).jar; \
+	  java -jar /tmp/nessie-gc.jar gc --uri http://nessie:19120/api/v2 --inmemory \
+	    -c $(or $(CUTOFF),1) \
+	    -I s3.access-key-id=$${AWS_ACCESS_KEY_ID:-minio} \
+	    -I s3.secret-access-key=$${AWS_SECRET_ACCESS_KEY:-minio12345} \
+	    -I s3.endpoint=http://minio:9000 -I s3.path-style-access=true'
+
 maintain:  ## Iceberg maintenance: expire snapshots + remove orphan files
 	docker compose exec spark bash -lc 'touch /tmp/empty.conf'
 	docker compose exec spark spark-submit --properties-file /tmp/empty.conf \

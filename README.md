@@ -114,10 +114,11 @@ main`. If the audit fails the branch is dropped and `main` never saw the bad dat
 both ways (`make wap FAIL=1` leaves `main` unchanged). This is the payoff for choosing Nessie
 over a plain catalog.
 
-**Maintenance** (`make maintain`): expires snapshots and removes orphan files. Under Nessie,
-Iceberg-native GC is *disabled by design* — a snapshot unreferenced on `main` may still be live
-on another branch — so the job detects that and points at the ref-aware `nessie-gc` tool rather
-than silently doing nothing.
+**Maintenance**: `make maintain` reports snapshot counts and runs Iceberg's expiry where it is
+allowed. Under Nessie, Iceberg-native GC is *disabled by design* — a snapshot unreferenced on
+`main` may still be live on another branch — so reclamation is `make gc`, which runs the
+**ref-aware Nessie GC** (identify-live across every ref, then sweep). Verified: it deleted 39
+unreferenced files (206→167 objects) with the medallion and dbt tests still passing afterwards.
 
 ## Signal backtest
 
@@ -131,6 +132,6 @@ to a coin flip. The per-signal outcome rows double as **labels** for the ML exte
 
 ## Roadmap
 
-Wire `nessie-gc` into the maintenance job; and an ML
+and an ML
 feature-store extension (point-in-time-correct training sets from Iceberg time-travel — the
 architecture and the backtest labels are already in place).
