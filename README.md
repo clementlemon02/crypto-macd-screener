@@ -1,5 +1,7 @@
 # Crypto MACD Signal Screener
 
+[![CI](https://github.com/clementlemon02/crypto-macd-screener/actions/workflows/ci.yml/badge.svg)](https://github.com/clementlemon02/crypto-macd-screener/actions/workflows/ci.yml)
+
 A data-engineering project that computes the **MACD** indicator across a universe of
 crypto pairs, detects signal events (bullish/bearish crossovers, zero-line crossings),
 keeps full history in an **Iceberg lakehouse** for analytics/backtesting, and serves a
